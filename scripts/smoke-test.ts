@@ -30,8 +30,20 @@ for (const [label, bearer] of [["tanpa token", undefined], ["token salah", "x".r
     await connect(bearer);
     check(false, `koneksi ${label} ditolak`);
   } catch (err) {
-    check(/401|Unauthorized/i.test(String(err)), `koneksi ${label} ditolak`, String(err).slice(0, 80));
+    check(/403|Forbidden/i.test(String(err)), `koneksi ${label} ditolak (403, bukan 401 agar VS Code tidak memulai OAuth)`, String(err).slice(0, 80));
   }
+}
+
+// 1b. entri lengkap dari .env ("nama:token") juga diterima
+{
+  const c = await connect(`trainer-vscode:${token}`).catch(() => null);
+  check(!!c, "token format nama:token diterima");
+  await c?.close();
+}
+// 1c. tidak ada metadata OAuth yang menyesatkan
+{
+  const r = await fetch(new URL("/.well-known/oauth-protected-resource/mcp", url));
+  check(r.status === 404 && !r.headers.get("www-authenticate"), "/.well-known/oauth-* -> 404 tanpa WWW-Authenticate");
 }
 
 const client = await connect(token);

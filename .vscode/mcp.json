@@ -2,8 +2,8 @@
   "inputs": [
     {
       "type": "promptString",
-      "id": "db-mcp-token",
-      "description": "Token db-mcp (nilai trainer-vscode dari MCP_TOKENS di .env)",
+      "id": "db-mcp-bearer",
+      "description": "Token db-mcp: tempel HANYA token trainer-vscode (64 karakter hex, tanpa kata Bearer)",
       "password": true
     }
   ],
@@ -12,7 +12,7 @@
       "type": "http",
       "url": "http://localhost:3333/mcp",
       "headers": {
-        "Authorization": "Bearer ${input:db-mcp-token}"
+        "Authorization": "Bearer ${input:db-mcp-bearer}"
       }
     }
   }

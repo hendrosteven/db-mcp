@@ -28,7 +28,7 @@ Data: 12 nasabah fiktif (CIF `10000101` s.d. `10000112`), 16 rekening, ±150 tra
 |---|---|---|
 | Bind aman | `docker-compose.yml` | Port hanya dibuka di `127.0.0.1:3333`, tidak terlihat dari jaringan. Database tidak dibuka ke host sama sekali. |
 | DNS rebinding | `createMcpExpressApp` (SDK) | Header `Host` harus `localhost`/`127.0.0.1` (atur di `ALLOWED_HOSTS`), selain itu `403`. |
-| Autentikasi | `src/index.ts` | Bearer token per klien (`MCP_TOKENS`, min. 32 karakter), dibandingkan dengan waktu konstan. Nama klien ikut tercatat di audit. |
+| Autentikasi | `src/index.ts` | Bearer token per klien (`MCP_TOKENS`, min. 32 karakter), dibandingkan dengan waktu konstan. Nama klien ikut tercatat di audit. Token salah/kosong dijawab `403` (bukan `401`, supaya klien tidak mencoba OAuth). |
 | Rate limit | `src/index.ts` | `RATE_LIMIT_PER_MINUTE` panggilan per klien per menit (default 30). |
 | Tanpa text-to-SQL | `src/tools.ts` | SQL tetap dan terparameter (`$1`, `$2`). Model hanya memilih tool + argumen. Tidak ada tool "cari semua nasabah". |
 | Validasi argumen | `src/tools.ts` (zod) | CIF 8 digit, rekening 10 digit, `limit` ≤ 20. Argumen lain ditolak SDK sebelum menyentuh database. |
@@ -100,13 +100,13 @@ File `.vscode/mcp.json` sudah disediakan:
 ```json
 {
   "inputs": [
-    { "type": "promptString", "id": "db-mcp-token", "description": "Token db-mcp (nilai trainer-vscode dari MCP_TOKENS di .env)", "password": true }
+    { "type": "promptString", "id": "db-mcp-bearer", "description": "Token db-mcp: tempel HANYA token trainer-vscode (64 karakter hex, tanpa kata Bearer)", "password": true }
   ],
   "servers": {
     "db-nasabah": {
       "type": "http",
       "url": "http://localhost:3333/mcp",
-      "headers": { "Authorization": "Bearer ${input:db-mcp-token}" }
+      "headers": { "Authorization": "Bearer ${input:db-mcp-bearer}" }
     }
   }
 }
@@ -114,8 +114,32 @@ File `.vscode/mcp.json` sudah disediakan:
 
 1. Buka folder `db-mcp` di VS Code (atau salin `.vscode/mcp.json` ke workspace lain).
 2. Buka `.vscode/mcp.json`, klik **Start** di atas server `db-nasabah`. VS Code meminta token sekali dan menyimpannya di secret storage (token tidak ditulis ke file).
+   Yang ditempel **hanya token** `trainer-vscode`, yaitu 64 karakter hex yang dicetak `setup-env.sh`, atau bagian **setelah** `trainer-vscode:` di baris `MCP_TOKENS` pada `.env`. Jangan tambahkan kata `Bearer` (sudah ada di `mcp.json`). Ambil dari `.env` dengan:
+   ```bash
+   grep -o 'trainer-vscode:[0-9a-f]*' .env | cut -d: -f2
+   ```
 3. Buka Copilot Chat, pilih mode **Agent**, klik ikon **Tools** dan pastikan tool `db-nasabah` aktif.
 4. Saat Copilot pertama kali memanggil tool, VS Code meminta konfirmasi. Untuk demo, biarkan konfirmasi menyala supaya peserta melihat argumen yang dikirim.
+
+### Bila VS Code meminta "client ID" / mengajak login OAuth
+
+Server ini **tidak** memakai OAuth. Permintaan "client ID" muncul bila VS Code menerima `401` dan mengira server butuh OAuth. Sejak versi ini server menjawab token yang salah/kosong dengan `403` (bukan `401`), sehingga alur OAuth tidak lagi dipicu dan VS Code menampilkan error biasa. Bila sebelumnya sudah sempat muncul:
+
+1. Tekan **Cancel** pada permintaan client ID.
+2. `git pull` lalu `docker compose up -d --build` (agar server versi terbaru jalan).
+3. Command Palette → **Authentication: Remove Dynamic Authentication Providers** → hapus entri untuk `localhost:3333` bila ada.
+4. Command Palette → **MCP: List Servers** → `db-nasabah` → **Restart**. Karena id input di `mcp.json` sudah diganti (`db-mcp-bearer`), VS Code akan meminta token lagi: tempel token `trainer-vscode` saja.
+5. Cek: **MCP: List Servers** → `db-nasabah` → **Show Output**. Di terminal, `docker compose logs mcp | grep auth_failed` menunjukkan alasan penolakan (`token salah` atau `header Authorization tidak ada`).
+
+Uji token yang sama di luar VS Code (harus mengembalikan JSON hasil `initialize`, bukan `Forbidden`):
+
+```bash
+TOKEN=$(grep -o 'trainer-vscode:[0-9a-f]*' .env | cut -d: -f2)
+curl -s -X POST http://localhost:3333/mcp \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+```
 
 ### Skenario demo (±10 menit)
 

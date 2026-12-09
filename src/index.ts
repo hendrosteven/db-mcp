@@ -14,15 +14,32 @@ app.disable("x-powered-by");
 const sha = (s: string) => createHash("sha256").update(s).digest();
 const known = [...config.tokens].map(([token, client]) => ({ hash: sha(token), client }));
 
+/**
+ * Ambil token dari header. Diterima: "Bearer <token>" (standar), dan juga bila yang ditempel
+ * adalah entri lengkap dari .env ("trainer-vscode:<token>") atau ada "Bearer" ganda.
+ */
+function extractToken(header: string | undefined): string | null {
+  let v = (header ?? "").trim();
+  while (/^Bearer\s+/i.test(v)) v = v.replace(/^Bearer\s+/i, "").trim();
+  if (!v) return null;
+  const i = v.indexOf(":");
+  return i > 0 ? v.slice(i + 1).trim() : v;
+}
+
 function bearerAuth(req: Request, res: Response, next: NextFunction) {
-  const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "");
+  const token = extractToken(req.headers.authorization);
   // bandingkan hash dengan timingSafeEqual (waktu konstan), cek semua token tanpa berhenti lebih awal
-  const h = m ? sha(m[1].trim()) : null;
+  const h = token ? sha(token) : null;
   const hit = h ? known.reduce<string | null>((found, k) => (timingSafeEqual(k.hash, h) ? k.client : found), null) : null;
   if (!hit) {
-    console.warn(JSON.stringify({ type: "auth_failed", at: new Date().toISOString(), ip: req.ip, ua: req.headers["user-agent"] }));
-    res.status(401).set("WWW-Authenticate", 'Bearer realm="db-mcp"').json({
-      jsonrpc: "2.0", error: { code: -32001, message: "Unauthorized" }, id: null,
+    const reason = token ? "token salah" : "header Authorization tidak ada";
+    console.warn(JSON.stringify({ type: "auth_failed", at: new Date().toISOString(), reason, ip: req.ip, ua: req.headers["user-agent"] }));
+    // Sengaja 403, BUKAN 401: klien seperti VS Code menganggap 401 sebagai tanda server memakai OAuth,
+    // lalu mencoba registrasi klien dan meminta "client ID". Server ini memakai token statis, bukan OAuth.
+    res.status(403).json({
+      jsonrpc: "2.0",
+      error: { code: -32001, message: `Forbidden: ${reason}. Kirim header "Authorization: Bearer <token>" sesuai MCP_TOKENS di .env.` },
+      id: null,
     });
     return;
   }
@@ -73,6 +90,11 @@ const notAllowed = (_req: Request, res: Response) =>
   res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null });
 app.get("/mcp", bearerAuth, notAllowed);
 app.delete("/mcp", bearerAuth, notAllowed);
+
+// Server ini tidak memakai OAuth. Jawab 404 yang jelas untuk penemuan metadata OAuth.
+app.get(/^\/\.well-known\/oauth-.*/, (_req, res) => {
+  res.status(404).json({ error: "not_found", message: "db-mcp tidak memakai OAuth; gunakan header Authorization: Bearer <token>." });
+});
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
