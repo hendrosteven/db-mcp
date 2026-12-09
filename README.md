@@ -51,7 +51,7 @@ docker compose ps               # db dan mcp harus "healthy"
 curl http://localhost:3333/health
 ```
 
-Simpan token yang ditampilkan `setup-env.sh` (`trainer-vscode` untuk VS Code, `inspector` untuk MCP Inspector). Token juga ada di `.env` (`MCP_TOKENS`). Bila ingin mengisi `.env` manual, salin dari `.env.example` dan buat token dengan `openssl rand -hex 32`.
+Simpan token yang ditampilkan `setup-env.sh` (`trainer-vscode` untuk VS Code lewat variabel `DB_MCP_TOKEN`, `inspector` untuk MCP Inspector). Token juga ada di `.env` (`MCP_TOKENS`). Bila ingin mengisi `.env` manual, salin dari `.env.example` dan buat token dengan `openssl rand -hex 32`.
 
 Endpoint MCP: **`http://localhost:3333/mcp`** (transport *Streamable HTTP*, mode stateless).
 
@@ -95,48 +95,76 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3333/mcp --transport 
 
 ## Memakai dari GitHub Copilot di VS Code
 
-File `.vscode/mcp.json` sudah disediakan:
+Copilot (agent/harness Copilot) **tidak mendukung** `${input:...}` di konfigurasi MCP, jadi token dibaca dari **variabel lingkungan** `DB_MCP_TOKEN`. File `.vscode/mcp.json` yang disediakan:
 
 ```json
 {
-  "inputs": [
-    { "type": "promptString", "id": "db-mcp-bearer", "description": "Token db-mcp: tempel HANYA token trainer-vscode (64 karakter hex, tanpa kata Bearer)", "password": true }
-  ],
   "servers": {
     "db-nasabah": {
       "type": "http",
       "url": "http://localhost:3333/mcp",
-      "headers": { "Authorization": "Bearer ${input:db-mcp-bearer}" }
+      "headers": { "Authorization": "Bearer ${env:DB_MCP_TOKEN}" }
     }
   }
 }
 ```
 
-1. Buka folder `db-mcp` di VS Code (atau salin `.vscode/mcp.json` ke workspace lain).
-2. Buka `.vscode/mcp.json`, klik **Start** di atas server `db-nasabah`. VS Code meminta token sekali dan menyimpannya di secret storage (token tidak ditulis ke file).
-   Yang ditempel **hanya token** `trainer-vscode`, yaitu 64 karakter hex yang dicetak `setup-env.sh`, atau bagian **setelah** `trainer-vscode:` di baris `MCP_TOKENS` pada `.env`. Jangan tambahkan kata `Bearer` (sudah ada di `mcp.json`). Ambil dari `.env` dengan:
-   ```bash
-   grep -o 'trainer-vscode:[0-9a-f]*' .env | cut -d: -f2
-   ```
-3. Buka Copilot Chat, pilih mode **Agent**, klik ikon **Tools** dan pastikan tool `db-nasabah` aktif.
-4. Saat Copilot pertama kali memanggil tool, VS Code meminta konfirmasi. Untuk demo, biarkan konfirmasi menyala supaya peserta melihat argumen yang dikirim.
+Token tidak ditulis di file yang di-commit. Isi `DB_MCP_TOKEN` dengan token `trainer-vscode` (64 karakter hex, tanpa kata `Bearer`).
 
-### Bila VS Code meminta "client ID" / mengajak login OAuth
+### Cara A (disarankan): buka VS Code dari terminal
 
-Server ini **tidak** memakai OAuth. Permintaan "client ID" muncul bila VS Code menerima `401` dan mengira server butuh OAuth. Sejak versi ini server menjawab token yang salah/kosong dengan `403` (bukan `401`), sehingga alur OAuth tidak lagi dipicu dan VS Code menampilkan error biasa. Bila sebelumnya sudah sempat muncul:
-
-1. Tekan **Cancel** pada permintaan client ID.
-2. `git pull` lalu `docker compose up -d --build` (agar server versi terbaru jalan).
-3. Command Palette → **Authentication: Remove Dynamic Authentication Providers** → hapus entri untuk `localhost:3333` bila ada.
-4. Command Palette → **MCP: List Servers** → `db-nasabah` → **Restart**. Karena id input di `mcp.json` sudah diganti (`db-mcp-bearer`), VS Code akan meminta token lagi: tempel token `trainer-vscode` saja.
-5. Cek: **MCP: List Servers** → `db-nasabah` → **Show Output**. Di terminal, `docker compose logs mcp | grep auth_failed` menunjukkan alasan penolakan (`token salah` atau `header Authorization tidak ada`).
-
-Uji token yang sama di luar VS Code (harus mengembalikan JSON hasil `initialize`, bukan `Forbidden`):
+Variabel lingkungan hanya terbaca oleh VS Code yang **dijalankan dari shell tersebut**. Di macOS, VS Code yang dibuka dari Dock/Spotlight tidak membaca `export` di terminal.
 
 ```bash
-TOKEN=$(grep -o 'trainer-vscode:[0-9a-f]*' .env | cut -d: -f2)
+cd db-mcp
+# 1. tutup VS Code sepenuhnya dulu (Cmd+Q), bukan hanya jendelanya
+export DB_MCP_TOKEN=$(grep -o 'trainer-vscode:[0-9a-f]*' .env | cut -d: -f2)
+code .
+```
+
+Bila `code` belum ada: VS Code → Command Palette → **Shell Command: Install 'code' command in PATH**.
+
+> Penting: bila VS Code masih berjalan, `code .` hanya membuka jendela baru di proses lama yang **tidak** punya variabel itu. Karena itu tutup VS Code dengan Cmd+Q dulu.
+
+### Cara B: berlaku juga saat VS Code dibuka dari Dock (macOS)
+
+```bash
+launchctl setenv DB_MCP_TOKEN "$(grep -o 'trainer-vscode:[0-9a-f]*' .env | cut -d: -f2)"
+# lalu tutup (Cmd+Q) dan buka lagi VS Code. Berlaku sampai logout/restart Mac.
+launchctl unsetenv DB_MCP_TOKEN     # untuk menghapus setelah demo
+```
+
+### Cara C: token langsung di konfigurasi user (di luar repo)
+
+Command Palette → **MCP: Open User Configuration**, tambahkan server dengan token langsung (file ini ada di profil VS Code Anda, bukan di repo, jadi tidak ikut ter-commit):
+
+```json
+"db-nasabah": {
+  "type": "http",
+  "url": "http://localhost:3333/mcp",
+  "headers": { "Authorization": "Bearer <token-trainer-vscode>" }
+}
+```
+
+Bila memakai cara C, ganti nama server di `.vscode/mcp.json` atau hapus file itu dari workspace agar tidak ada dua server dengan nama sama.
+
+### Menjalankan
+
+1. Pastikan server jalan: `docker compose ps` (mcp `healthy`).
+2. Buka `.vscode/mcp.json`, klik **Start** di atas `db-nasabah` (atau Command Palette → **MCP: List Servers** → `db-nasabah` → **Start/Restart**).
+3. Buka Copilot Chat mode **Agent**, klik ikon **Tools**, pastikan tool `db-nasabah` aktif.
+4. Saat Copilot pertama kali memanggil tool, VS Code meminta konfirmasi. Untuk demo, biarkan konfirmasi menyala supaya peserta melihat argumen yang dikirim.
+
+### Bila gagal tersambung
+
+- `docker compose logs mcp | grep auth_failed` menunjukkan alasannya: `token kosong (variabel lingkungan DB_MCP_TOKEN belum terisi di VS Code?)`, `token salah`, atau `header Authorization tidak ada`.
+- **MCP: List Servers** → `db-nasabah` → **Show Output** untuk log di sisi VS Code.
+- Bila VS Code sempat meminta **client ID** (versi server lama menjawab `401`): tekan Cancel, jalankan `git pull` dan `docker compose up -d --build`, lalu Command Palette → **Authentication: Remove Dynamic Authentication Providers** → hapus entri `localhost:3333`. Server versi ini menjawab token salah/kosong dengan `403`, sehingga VS Code tidak lagi mencoba OAuth.
+- Uji token yang sama di luar VS Code (harus keluar JSON hasil `initialize`, bukan `Forbidden`):
+
+```bash
 curl -s -X POST http://localhost:3333/mcp \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DB_MCP_TOKEN" -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
 ```
@@ -182,7 +210,7 @@ db-mcp/
 ├── docker-compose.yml        # db (Postgres 17) + mcp
 ├── Dockerfile                # image server MCP (Bun)
 ├── .env.example
-├── .vscode/mcp.json          # konfigurasi Copilot / VS Code
+├── .vscode/mcp.json          # konfigurasi Copilot / VS Code (token dari env DB_MCP_TOKEN)
 ├── db/init/
 │   ├── 01-customers.sql      # schema core, data sintetis, view yang dimasking
 │   └── 02-audit-and-roles.sh # schema audit, role mcp_readonly & mcp_audit

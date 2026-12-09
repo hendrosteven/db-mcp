@@ -21,4 +21,4 @@ chmod 600 .env
 echo ".env dibuat."
 echo "Token VS Code  (trainer-vscode): ${VSCODE_TOKEN}"
 echo "Token Inspector (inspector)    : ${INSPECTOR_TOKEN}"
-echo "Simpan token ini; VS Code akan memintanya sekali saat server pertama kali dijalankan."
+echo "Untuk VS Code Copilot: export DB_MCP_TOKEN=<token trainer-vscode> lalu buka VS Code dengan: code .  (lihat README)"

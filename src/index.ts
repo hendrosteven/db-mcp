@@ -32,7 +32,12 @@ function bearerAuth(req: Request, res: Response, next: NextFunction) {
   const h = token ? sha(token) : null;
   const hit = h ? known.reduce<string | null>((found, k) => (timingSafeEqual(k.hash, h) ? k.client : found), null) : null;
   if (!hit) {
-    const reason = token ? "token salah" : "header Authorization tidak ada";
+    const raw = req.headers.authorization ?? "";
+    const reason = !raw.trim()
+      ? "header Authorization tidak ada"
+      : /\$\{|^Bearer\s*$/i.test(raw.trim())
+        ? "token kosong (variabel lingkungan DB_MCP_TOKEN belum terisi di VS Code?)"
+        : token ? "token salah" : "token kosong";
     console.warn(JSON.stringify({ type: "auth_failed", at: new Date().toISOString(), reason, ip: req.ip, ua: req.headers["user-agent"] }));
     // Sengaja 403, BUKAN 401: klien seperti VS Code menganggap 401 sebagai tanda server memakai OAuth,
     // lalu mencoba registrasi klien dan meminta "client ID". Server ini memakai token statis, bukan OAuth.

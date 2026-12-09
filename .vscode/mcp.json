@@ -1,18 +1,10 @@
 {
-  "inputs": [
-    {
-      "type": "promptString",
-      "id": "db-mcp-bearer",
-      "description": "Token db-mcp: tempel HANYA token trainer-vscode (64 karakter hex, tanpa kata Bearer)",
-      "password": true
-    }
-  ],
   "servers": {
     "db-nasabah": {
       "type": "http",
       "url": "http://localhost:3333/mcp",
       "headers": {
-        "Authorization": "Bearer ${input:db-mcp-bearer}"
+        "Authorization": "Bearer ${env:DB_MCP_TOKEN}"
       }
     }
   }
