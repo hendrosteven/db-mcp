@@ -1,0 +1,45 @@
+# db-mcp: server MCP data nasabah SINTETIS + Postgres kecil. Berdiri sendiri (tidak butuh aplikasi RAG).
+#   cp .env.example .env   (atau ./scripts/setup-env.sh)   lalu   docker compose up -d --build
+name: db-mcp
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dbmcp_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}
+      POSTGRES_DB: ${POSTGRES_DB:-core_banking_sintetis}
+      MCP_DB_READONLY_PASSWORD: ${MCP_DB_READONLY_PASSWORD:?isi MCP_DB_READONLY_PASSWORD di .env}
+      MCP_DB_AUDIT_PASSWORD: ${MCP_DB_AUDIT_PASSWORD:?isi MCP_DB_AUDIT_PASSWORD di .env}
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - dbdata:/var/lib/postgresql/data
+    # Port database TIDAK dibuka ke host. Untuk melihat data/audit: docker compose exec db psql -U dbmcp_owner core_banking_sintetis
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mcp:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0                 # di dalam container; yang dibuka ke host hanya 127.0.0.1 (lihat ports)
+      PORT: 3333
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      MCP_TOKENS: ${MCP_TOKENS:?isi MCP_TOKENS di .env}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-30}
+      READONLY_DATABASE_URL: postgres://mcp_readonly:${MCP_DB_READONLY_PASSWORD}@db:5432/${POSTGRES_DB:-core_banking_sintetis}
+      AUDIT_DATABASE_URL: postgres://mcp_audit:${MCP_DB_AUDIT_PASSWORD}@db:5432/${POSTGRES_DB:-core_banking_sintetis}
+    ports:
+      - "127.0.0.1:${MCP_PORT:-3333}:3333"   # hanya localhost, tidak terlihat dari jaringan lain
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  dbdata:

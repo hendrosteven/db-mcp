@@ -1,0 +1,19 @@
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "db-mcp-token",
+      "description": "Token db-mcp (nilai trainer-vscode dari MCP_TOKENS di .env)",
+      "password": true
+    }
+  ],
+  "servers": {
+    "db-nasabah": {
+      "type": "http",
+      "url": "http://localhost:3333/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:db-mcp-token}"
+      }
+    }
+  }
+}
