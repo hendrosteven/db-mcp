@@ -1,6 +1,6 @@
 # db-mcp: Server MCP Data Nasabah (Sintetis)
 
-Server [Model Context Protocol](https://modelcontextprotocol.io) yang berdiri sendiri untuk **demo trainer Hari 5** training *Building RAG Applications for Banking*. Server ini membuka **3 tool read-only** atas data nasabah sintetis, sehingga bisa dipakai dari aplikasi lain seperti **GitHub Copilot di VS Code**, MCP Inspector, atau klien MCP mana pun.
+Server [Model Context Protocol](https://modelcontextprotocol.io) yang berdiri sendiri untuk **demo trainer Hari 5** training *Building RAG Applications for Banking*. Server ini membuka **3 tool read-only** atas data nasabah sintetis, sehingga bisa dipakai dari aplikasi lain seperti **GitHub Copilot di VS Code**, **Claude Code**, **Claude Desktop**, **Codex CLI**, MCP Inspector, atau klien MCP lokal lainnya (lihat [Integrasi dengan klien MCP lokal](#integrasi-dengan-klien-mcp-lokal)).
 
 Tool dan datanya sama dengan fitur "chat data nasabah" di Lab 4 (`rag-banking-lab`, `apps/api/src/rag/customer/tools.ts` dan `packages/shared/sql/customers.sql`), tetapi di sini dikemas sebagai **service terpisah** dengan Postgres sendiri. Aplikasi RAG tidak perlu jalan.
 
@@ -92,6 +92,43 @@ npx @modelcontextprotocol/inspector --cli http://localhost:3333/mcp --transport 
   --header "Authorization: Bearer $TOKEN" --method tools/call \
   --tool-name customer_profile --tool-arg cif=10000103
 ```
+
+## Integrasi dengan klien MCP lokal
+
+Server ini bisa dipakai oleh klien MCP yang **berjalan di laptop yang sama** dengan server. Semua klien memakai endpoint dan cara autentikasi yang sama:
+
+- URL: `http://localhost:3333/mcp` (transport *Streamable HTTP*)
+- Header: `Authorization: Bearer <token>` (token dari `MCP_TOKENS` di `.env`)
+
+| Klien | Cara pasang | Status uji |
+|---|---|---|
+| GitHub Copilot di VS Code | `.vscode/mcp.json` (sudah ada di repo) | Disesuaikan dengan hasil uji trainer di VS Code (macOS). |
+| Claude Code (CLI) | `claude mcp add --transport http ...` | **Diuji**: `claude mcp list` → *Connected*, token salah → ditolak `403`. Pemanggilan tool lewat model belum diuji. |
+| Claude Desktop | `claude_desktop_config.json` + jembatan `mcp-remote` | **Belum diuji**. Sintaks dari dokumentasi resmi Claude dan `mcp-remote`. |
+| Codex CLI | `codex mcp add ... --bearer-token-env-var` (`~/.codex/config.toml`) | **Belum diuji**. Sintaks dari kode sumber resmi Codex (`mcp_cmd.rs`, `mcp_types.rs`). |
+
+Klien berbasis cloud (claude.ai web, ChatGPT web) tidak dicakup, lihat [Klien berbasis cloud](#klien-berbasis-cloud-tidak-dicakup).
+
+### Satu token per klien (disarankan)
+
+`setup-env.sh` hanya membuat token `trainer-vscode` dan `inspector`. Buat token terpisah untuk setiap klien lain supaya audit log menunjukkan klien mana yang memanggil tool, dan satu token bisa dicabut tanpa mengganggu klien lain:
+
+```bash
+cd db-mcp
+for c in claude-code claude-desktop codex; do
+  sed -i.bak "s/^MCP_TOKENS=.*/&,$c:$(openssl rand -hex 32)/" .env && rm .env.bak
+done
+docker compose up -d                  # container mcp dibuat ulang dengan MCP_TOKENS baru
+docker compose logs mcp | grep "klien terdaftar" | tail -1   # ... trainer-vscode, inspector, claude-code, claude-desktop, codex
+```
+
+Mengambil token satu klien (contoh `codex`):
+
+```bash
+grep -o 'codex:[0-9a-f]*' .env | cut -d: -f2
+```
+
+Untuk mencabut akses satu klien, hapus entri `nama:token`-nya dari `MCP_TOKENS`, lalu `docker compose up -d` lagi.
 
 ## Memakai dari GitHub Copilot di VS Code
 
@@ -188,6 +225,148 @@ docker compose logs mcp | grep -E '"(audit|tool_request|auth_failed)"'
 ```
 
 `tool_request` mencatat setiap `tools/call` sebelum validasi (termasuk argumen yang ditolak), `audit` mencatat hasil eksekusi tool, dan `auth_failed` mencatat percobaan tanpa token yang benar.
+
+Skenario di atas bisa dijalankan dengan prompt yang sama dari Claude Code, Claude Desktop, atau Codex. Nama klien di audit log akan sesuai token yang dipakai (`claude-code`, `claude-desktop`, `codex`).
+
+## Memakai dari Claude Code (CLI)
+
+> Diuji dengan Claude Code 2.1: `claude mcp add` (scope *local*), `claude mcp list` menampilkan *Connected*, dan token salah ditolak dengan `403`. Pemanggilan tool lewat model **belum** diuji.
+
+Prasyarat: Claude Code sudah terpasang dan login (`claude --version`), server sudah jalan, dan token `claude-code` sudah dibuat (lihat [Satu token per klien](#satu-token-per-klien-disarankan)).
+
+1. Jalankan dari folder repo. Perhatikan **tanda kutip tunggal**: yang disimpan adalah teks `${DB_MCP_TOKEN}`, bukan tokennya, dan Claude Code mengisinya dari variabel lingkungan setiap kali tersambung. Jadi token tidak tertulis di file konfigurasi.
+
+   ```bash
+   cd db-mcp
+   claude mcp add --transport http db-nasabah http://localhost:3333/mcp \
+     --header 'Authorization: Bearer ${DB_MCP_TOKEN}'
+   ```
+
+   Tanpa `--scope`, server disimpan di scope **local**: hanya untuk Anda dan hanya di folder ini (di `~/.claude.json`, bukan di repo). Tambahkan `--scope user` bila ingin tersedia di semua folder.
+
+2. Isi variabel lingkungan di terminal yang sama, lalu periksa koneksi:
+
+   ```bash
+   export DB_MCP_TOKEN=$(grep -o 'claude-code:[0-9a-f]*' .env | cut -d: -f2)
+   claude mcp list          # db-nasabah: http://localhost:3333/mcp (HTTP) - ✓ Connected
+   ```
+
+3. Jalankan `claude` dari terminal itu. Di dalam sesi, ketik `/mcp` untuk melihat status server dan tool-nya. Saat model pertama kali memanggil tool, Claude Code meminta izin. Untuk demo, jangan pilih "jangan tanya lagi" supaya peserta melihat argumen yang dikirim.
+
+Variasi:
+
+- Token langsung (tanpa variabel lingkungan): pakai tanda kutip ganda, `--header "Authorization: Bearer <token-claude-code>"`. Token tersimpan di `~/.claude.json` (di luar repo).
+- Menghapus: `claude mcp remove db-nasabah -s local`.
+- Jangan memakai nama variabel kredensial milik Claude Code sendiri (mis. `ANTHROPIC_API_KEY`) untuk token: Claude Code sengaja mengosongkannya untuk server remote. `DB_MCP_TOKEN` aman.
+
+Bila `claude mcp list` menampilkan `Failed to connect ... (HTTP 403)`: token salah atau `DB_MCP_TOKEN` belum di-`export` di terminal itu. Alasan pastinya ada di `docker compose logs mcp | grep auth_failed`.
+
+## Memakai dari Claude Desktop
+
+> **Belum diuji.** Langkah di bawah mengikuti dokumentasi resmi Claude (*custom connectors* dan konfigurasi server lokal) serta README `mcp-remote`.
+
+Claude Desktop punya dua jalur MCP, dan **hanya satu** yang bisa menjangkau server ini:
+
+- **Settings → Connectors → Add custom connector**: **tidak bisa**. Koneksi ke connector ini dilakukan dari cloud Anthropic, bukan dari laptop, sehingga `localhost` tidak terjangkau (butuh URL HTTPS publik).
+- **`claude_desktop_config.json`**: **bisa**. Server di file ini dijalankan oleh aplikasi di laptop. Karena file ini menjalankan program lewat stdio, dipakai jembatan [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) yang meneruskan stdio ke `http://localhost:3333/mcp`.
+
+Prasyarat: Node.js 18+ (`npx --version`), server sudah jalan, token `claude-desktop` sudah dibuat.
+
+1. Claude Desktop → **Settings → Developer → Edit Config**. File yang dibuka:
+   - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+   - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+2. Tambahkan (gabungkan dengan isi `mcpServers` yang sudah ada):
+
+   ```json
+   {
+     "mcpServers": {
+       "db-nasabah": {
+         "command": "npx",
+         "args": [
+           "-y", "mcp-remote",
+           "http://localhost:3333/mcp",
+           "--header", "Authorization:${AUTH_HEADER}"
+         ],
+         "env": {
+           "AUTH_HEADER": "Bearer <token-claude-desktop>"
+         }
+       }
+     }
+   }
+   ```
+
+   - Token ditulis di blok `env` karena Claude Desktop yang dibuka dari Dock/Start **tidak** membaca `export` di terminal (masalah yang sama dengan VS Code). File ini ada di profil Anda, bukan di repo.
+   - `Authorization:${AUTH_HEADER}` sengaja **tanpa spasi**: README `mcp-remote` mencatat Claude Desktop (Windows) tidak meng-escape spasi di `args`. Spasi aman di dalam `env`.
+   - `mcp-remote` mengizinkan `http://` untuk `localhost`, jadi `--allow-http` tidak perlu.
+3. Tutup Claude Desktop sepenuhnya (Cmd+Q / Quit dari tray), lalu buka lagi.
+4. Di jendela chat, buka menu tool (ikon di bawah kotak chat), pastikan `db-nasabah` dan 3 tool-nya muncul dan aktif. Claude meminta izin saat tool pertama kali dipanggil.
+
+Bila gagal:
+
+- Log ada di `~/Library/Logs/Claude/mcp-server-db-nasabah.log` dan `mcp.log` (macOS) atau `%APPDATA%\Claude\logs\` (Windows).
+- `spawn npx ENOENT`: Claude Desktop tidak menemukan `npx` (umum bila Node dipasang lewat nvm). Ganti `"command": "npx"` dengan path lengkap dari `which npx`.
+- `403` di log: cek isi `AUTH_HEADER` (harus diawali `Bearer ` dan diikuti token 64 karakter) dan `docker compose logs mcp | grep auth_failed`.
+
+## Memakai dari Codex CLI
+
+> **Belum diuji.** Perintah dan kunci konfigurasi diverifikasi dari kode sumber resmi Codex (`codex-rs/cli/src/mcp_cmd.rs`, `codex-rs/config/src/mcp_types.rs`), bukan dari uji langsung.
+
+Codex CLI mendukung server MCP *Streamable HTTP* secara langsung dan bisa membaca bearer token dari variabel lingkungan, sehingga token tidak ditulis di file.
+
+Prasyarat: Codex CLI terpasang dan login (`codex --version`), server sudah jalan, token `codex` sudah dibuat.
+
+1. Daftarkan server (ditulis ke `~/.codex/config.toml`):
+
+   ```bash
+   codex mcp add db-nasabah --url http://localhost:3333/mcp --bearer-token-env-var DB_MCP_TOKEN
+   ```
+
+   Hasilnya setara dengan menulis sendiri di `~/.codex/config.toml`:
+
+   ```toml
+   [mcp_servers.db-nasabah]
+   url = "http://localhost:3333/mcp"
+   bearer_token_env_var = "DB_MCP_TOKEN"
+   # opsional untuk demo: selalu minta konfirmasi sebelum tool dipanggil
+   # default_tools_approval_mode = "prompt"
+   ```
+
+   Codex mengirim `Authorization: Bearer <isi DB_MCP_TOKEN>`. Isi nilainya **nama variabel**, bukan tokennya. Codex tidak mengenal `${VAR}` di `config.toml`.
+
+2. Isi variabel di terminal, lalu jalankan Codex dari terminal yang sama:
+
+   ```bash
+   cd db-mcp
+   export DB_MCP_TOKEN=$(grep -o 'codex:[0-9a-f]*' .env | cut -d: -f2)
+   codex mcp list           # db-nasabah harus terdaftar
+   codex
+   ```
+
+3. Di dalam Codex, ketik `/mcp` untuk melihat server dan tool-nya, lalu coba prompt dari [skenario demo](#skenario-demo-10-menit).
+
+Catatan:
+
+- Menghapus: `codex mcp remove db-nasabah`.
+- Ekstensi Codex untuk VS Code memakai `~/.codex/config.toml` yang sama, tetapi membaca variabel lingkungan dari proses VS Code. Berlaku aturan yang sama dengan Copilot: buka VS Code lewat `code .` setelah Cmd+Q, atau pakai `launchctl setenv DB_MCP_TOKEN ...` (lihat [Cara B](#cara-b-berlaku-juga-saat-vs-code-dibuka-dari-dock-macos)).
+
+## Troubleshooting lintas klien
+
+| Gejala | Penyebab umum | Yang dicek |
+|---|---|---|
+| Klien tidak bisa tersambung sama sekali | Server belum jalan / port lain | `docker compose ps` (mcp `healthy`), `curl http://localhost:3333/health`, nilai `MCP_PORT`. |
+| `403 Forbidden: token ...` | Token salah, kosong, atau variabel lingkungan tidak terbaca klien | `docker compose logs mcp \| grep auth_failed` (alasan + `ua` klien). Uji token dengan `curl` di bagian Copilot. |
+| `403` tanpa baris `auth_failed` | Header `Host` ditolak (proteksi DNS rebinding) karena klien memakai alamat selain `localhost`/`127.0.0.1` | Pakai URL `http://localhost:3333/mcp`, atau tambahkan host ke `ALLOWED_HOSTS`. |
+| `429 Too many requests` | Melewati `RATE_LIMIT_PER_MINUTE` (per klien) | Tunggu 1 menit, atau naikkan nilainya di `.env` lalu `docker compose up -d`. |
+| Klien meminta login OAuth / client ID | Server versi lama menjawab `401` | `git pull && docker compose up -d --build`. Versi ini selalu menjawab `403`. |
+| Token baru tidak dikenali | Container belum dibuat ulang setelah `.env` diubah | `docker compose up -d`, lalu cek "klien terdaftar" di `docker compose logs mcp`. |
+| Tool tidak muncul di klien | Klien belum memuat ulang server | Restart server di klien (VS Code: **MCP: List Servers → Restart**; Claude Code/Codex: keluar lalu jalankan lagi; Claude Desktop: Quit lalu buka lagi). |
+
+## Klien berbasis cloud (tidak dicakup)
+
+claude.ai di browser, *custom connector* di Claude Desktop/mobile, ChatGPT web (connector/*developer mode*), dan klien sejenis menyambung ke server MCP **dari server penyedianya**, bukan dari laptop Anda. Klien seperti ini butuh **URL HTTPS publik** dan tidak bisa menjangkau `http://localhost:3333`. Repo ini sengaja tidak mendukungnya:
+
+- Membuka server ke internet (tunnel, reverse proxy) berarti data, meskipun sintetis, melewati jaringan publik, dan butuh TLS, OAuth, serta pengamanan yang tidak ada di demo ini (lihat [Batasan](#batasan-jujur)).
+- Untuk demo pelatihan, cukup pakai klien lokal di atas.
 
 ## Konfigurasi (`.env`)
 
